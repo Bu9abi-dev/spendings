@@ -21,8 +21,15 @@ assert.equal(ctx.cycleOf_(new Date('2026-09-27T08:00:00+04:00'), 27), '2026-10')
 assert.equal(ctx.cycleOf_(new Date('2026-10-26T23:00:00+04:00'), 27), '2026-10');
 assert.equal(ctx.cycleOf_(new Date('2026-12-28T10:00:00+04:00'), 27), '2027-01');
 assert.equal(ctx.cycleOf_(new Date('2026-10-05T10:00:00+04:00'), 1), '2026-10');
-assert.equal(ctx.cycleRangeLabel_('2026-10', 27), '27 Sep 2026 – 26 Oct 2026');
-assert.equal(ctx.cycleRangeLabel_('2027-01', 27), '27 Dec 2026 – 26 Jan 2027');
+// a start day on a weekend moves to the Friday before: Sun 27 Sep → 25 Sep, Sun 27 Dec → 25 Dec
+assert.equal(ctx.cycleOf_(new Date('2026-09-25T08:00:00+04:00'), 27), '2026-10');
+assert.equal(ctx.cycleOf_(new Date('2026-12-25T08:00:00+04:00'), 27), '2027-01');
+assert.equal(ctx.cycleOf_(new Date('2026-12-24T23:00:00+04:00'), 27), '2026-12');
+assert.equal(ctx.cycleOf_(new Date('2026-11-01T10:00:00+04:00'), 1), '2026-11'); // calendar months never move
+assert.equal(ctx.cycleRangeLabel_('2026-10', 27), '25 Sep 2026 – 26 Oct 2026');
+assert.equal(ctx.cycleRangeLabel_('2026-11', 27), '27 Oct 2026 – 26 Nov 2026');
+assert.equal(ctx.cycleRangeLabel_('2027-01', 27), '25 Dec 2026 – 26 Jan 2027');
+assert.equal(ctx.cycleRangeLabel_('2026-10', 1), '1 Oct 2026 – 31 Oct 2026');
 
 // money parsing
 assert.deepEqual({ ...ctx.parseMoney_('AED 1,234.50') }, { amount: 1234.5, currency: 'AED' });
@@ -138,7 +145,7 @@ assert.equal(r.accounts.find((a) => a.name === 'Cash').archived, true);
   assert.equal(x.entry.status, 'Review'); // unknown card, for you to sort
   x = post({ source: 'applepay', amount: 'AED 14', merchant: 'Visa', card: 'ADIB Visa', category: 'Food & Drinks' });
   assert.equal(x.entry.type, 'Spend'); // paying a shop called like a person is still spending
-  const cyc = ctx.cycleOf_(new Date(), 27);
+  const cyc = ctx.cycleOf_(new Date(), ctx.getSettings_().cycleStart);
   const left0 = ctx.cycleSummary_(cyc).allowanceLeft;
   post({ action: 'add', entry: { id: 'lend1', type: 'Transfer', amount: 50, account: allow, toAccount: 'Visa' } });
   assert.equal(Math.round((left0 - ctx.cycleSummary_(cyc).allowanceLeft) * 100) / 100, 50);
@@ -602,6 +609,23 @@ assert.equal(ss.getSheets().filter((t) => /^[A-Z][a-z]{2} \d{4}$/.test(t.name)).
   // a bank alert is matched the same way
   r = q({ source: 'bank', app: 'Mashreq', title: 'Mashreq', body: 'Purchase of AED 12.00 at NOON with card XXX1111', category: 'Shopping' });
   assert.equal(r.entry.account, 'Mashreq');
+}
+
+// "Start new cycle": the app's cycleStarts extra moves a cycle's first day and retags the Ledger's Cycle column
+{
+  post({ action: 'settings', settings: { cycleStart: 27 } });
+  post({ action: 'add', entry: { id: 'early1', type: 'Spend', amount: 5, account: 'ADIB', category: 'Groceries', date: '2026-11-21T12:00:00+04:00' } });
+  const cycleOfRow = () => post({ action: 'list' }).entries.find((e) => e.id === 'early1').cycle;
+  assert.equal(ctx.cycleOf_(new Date('2026-11-21T12:00:00+04:00'), 27), '2026-11');
+  assert.equal(cycleOfRow(), '2026-11');
+  assert.equal(post({ action: 'extras', key: 'cycleStarts', value: { '2026-12': '2026-11-20' } }).ok, true);
+  assert.equal(ctx.cycleOf_(new Date('2026-11-21T12:00:00+04:00'), 27), '2026-12');
+  assert.equal(ctx.cycleOf_(new Date('2026-11-19T12:00:00+04:00'), 27), '2026-11');
+  assert.equal(ctx.cycleRangeLabel_('2026-11', 27), '27 Oct 2026 – 19 Nov 2026');
+  assert.equal(cycleOfRow(), '2026-12');
+  post({ action: 'extras', key: 'cycleStarts', value: null });
+  assert.equal(ctx.cycleOf_(new Date('2026-11-21T12:00:00+04:00'), 27), '2026-11');
+  assert.equal(cycleOfRow(), '2026-11');
 }
 
 console.log('apps-script: all tests passed');

@@ -4,7 +4,13 @@
 import {
   ACCOUNTS, setAccountList, SAMPLE_ACCOUNTS, SAMPLE_PLAN, SAMPLE_SETTINGS, balances, summarize, cycleOf, cycleBounds,
   cycleLength, daysLeft, planStatus, hubBreakdown, toAED, dateInCycle, fmt, homeNumbers, whereRows,
+  setCycleStarts, ruleStartKey, cycleStartKey,
 } from '../docs/js/model.js';
+// These fixtures were written for a September cycle that starts on Sunday 27 Sep 2026. Since v40 a weekend start day
+// moves to the Friday before (25 Sep), so pin it with an own start ("Start new cycle") to keep the 27th. Section 1c
+// checks the weekend rule itself with no pin.
+const PIN = { '2026-10': '2026-09-27' };
+setCycleStarts(PIN);
 import { makeEnv } from './fake-sheet.mjs';
 
 let fails = 0, findings = 0;
@@ -40,14 +46,39 @@ ok(cycleOf(D('2026-10-26T20:30:00Z')) === '2026-11', 'UTC-day edge: 26 Oct 20:30
 ok(cycleOf(D('2026-10-26T19:59:00Z')) === '2026-10', 'UTC-day edge: 26 Oct 19:59Z (=23:59 Dubai) → 2026-10');
 const b11 = cycleBounds('2026-11');
 ok(b11.start.toISOString() === '2026-10-26T20:00:00.000Z' && b11.end.toISOString() === '2026-11-26T20:00:00.000Z', 'cycleBounds(2026-11) = [27 Oct 00:00 Dubai, 27 Nov 00:00 Dubai)', `${b11.start.toISOString()} → ${b11.end.toISOString()}`);
-ok(cycleOf(D('2026-12-27T00:00:00+04:00')) === '2027-01' && cycleBounds('2027-01').start.toISOString() === '2026-12-26T20:00:00.000Z', 'year wrap: 27 Dec 2026 → cycle 2027-01');
-ok(cycleLength('2026-10') === 30 && cycleLength('2026-11') === 31 && cycleLength('2027-03') === 28, 'cycle lengths: Sep27→Oct27 = 30, Oct27→Nov27 = 31, Feb27→Mar27 2027 = 28', `${cycleLength('2026-10')}/${cycleLength('2026-11')}/${cycleLength('2027-03')}`);
+ok(cycleOf(D('2026-12-27T00:00:00+04:00')) === '2027-01' && cycleBounds('2027-01').start.toISOString() === '2026-12-24T20:00:00.000Z', 'year wrap: 27 Dec 2026 (a Sunday) → cycle 2027-01, which starts Friday 25 Dec');
+ok(cycleLength('2026-10') === 30 && cycleLength('2026-11') === 31 && cycleLength('2027-03') === 28, 'cycle lengths: Sep27 (pinned)→Oct27 = 30, Oct27→Nov27 = 31, Fri 26 Feb→Fri 26 Mar 2027 = 28', `${cycleLength('2026-10')}/${cycleLength('2026-11')}/${cycleLength('2027-03')}`);
 ok(daysLeft('2026-10', 27, D('2026-10-26T23:59:00+04:00')) === 1 && daysLeft('2026-11', 27, D('2026-10-27T00:00:00+04:00')) === 31, 'daysLeft: 1 at 26th 23:59, 31 at 27th 00:00');
 ok(daysLeft('2026-10', 27, D('2026-10-26T00:00:01+04:00')) === 1 && daysLeft('2026-10', 27, D('2026-10-25T23:59:00+04:00')) === 2, 'daysLeft counts the current day: "1 day to payday" on the 26th');
 // Node vs a non-Dubai device clock: cycleOf uses Intl with an explicit TZ, so the device zone is irrelevant.
 ok(new Intl.DateTimeFormat().resolvedOptions().timeZone !== undefined, `(Node TZ here: ${Intl.DateTimeFormat().resolvedOptions().timeZone}; cycleOf pins Asia/Dubai explicitly)`);
 // Day-29/30/31 start day is impossible: settings cap at 28 (main.js:291, Code.gs:336).
+setCycleStarts({});
 ok(cycleOf(D('2026-10-05T10:00:00+04:00'), 1) === '2026-10' && cycleBounds('2026-10', 1).start.toISOString() === '2026-09-30T20:00:00.000Z', 'start day 1 = calendar month');
+setCycleStarts(PIN);
+
+console.log('\n── 1c. Weekend start days and "Start new cycle" ──');
+{
+  setCycleStarts({});
+  ok(ruleStartKey('2026-10') === '2026-09-25' && ruleStartKey('2026-11') === '2026-10-27' && ruleStartKey('2027-01') === '2026-12-25' && ruleStartKey('2027-03') === '2027-02-26',
+    'a start day on Saturday or Sunday moves to the Friday before (Sun 27 Sep → 25 Sep, Sun 27 Dec → 25 Dec, Sat 27 Feb → 26 Feb); a weekday stays');
+  ok(cycleOf(D('2026-12-24T23:59:00+04:00')) === '2026-12' && cycleOf(D('2026-12-25T00:00:00+04:00')) === '2027-01', 'Thu 24 Dec 23:59 is December; Fri 25 Dec 00:00 is already January');
+  ok(cycleLength('2026-12') === 28 && cycleLength('2027-01') === 33, 'December is 27 Nov → 24 Dec (28 days), January 25 Dec → 26 Jan (33 days)', `${cycleLength('2026-12')}/${cycleLength('2027-01')}`);
+  ok(ruleStartKey('2026-11', 1) === '2026-11-01' && ruleStartKey('2026-08', 1) === '2026-08-01', 'calendar-month cycles never move (1 Nov 2026 is a Sunday)');
+  // pay: on the start day it lands when the cycle starts; other pay (salary on the 1st) on a weekend lands the next working day
+  const key = (x) => x.toISOString().slice(0, 10);
+  ok(key(dateInCycle('2027-01', 27, 27, 'Income')) === '2026-12-25' && key(dateInCycle('2027-01', 27, 27, 'Move')) === '2026-12-25', 'Nafis and the allowance move on the 27th are due Friday 25 Dec');
+  ok(key(dateInCycle('2026-11', 1, 27, 'Income')) === '2026-11-02' && key(dateInCycle('2026-11', 1, 27, 'Move')) === '2026-11-01' && key(dateInCycle('2026-10', 1, 27, 'Income')) === '2026-10-01',
+    'salary on the 1st: Sun 1 Nov → Mon 2 Nov; a move on the 1st stays; Thu 1 Oct stays');
+  // Start new cycle: an own start for the next cycle wins over the rule
+  setCycleStarts({ '2026-12': '2026-11-20' });
+  ok(cycleStartKey('2026-12') === '2026-11-20' && cycleOf(D('2026-11-20T08:00:00+04:00')) === '2026-12' && cycleOf(D('2026-11-19T23:00:00+04:00')) === '2026-11',
+    '"Start new cycle" on 20 Nov: December starts that day, the 19th stays in November');
+  ok(cycleLength('2026-11') === 24 && key(dateInCycle('2026-12', 27, 27, 'Income')) === '2026-11-20', 'November ends early (24 days) and pay on the 27th is expected the day you started');
+  setCycleStarts({ '2026-12': '2025-01-01' });
+  ok(cycleStartKey('2026-12') === '2026-11-27', 'an own start far from the rule (a bad value) is ignored');
+  setCycleStarts(PIN);
+}
 
 console.log('\n── 2. Pace ──');
 setAccountList(SAMPLE_ACCOUNTS);

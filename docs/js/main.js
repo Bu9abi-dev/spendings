@@ -29,6 +29,7 @@ import { openReport } from './report.js';
 import { bnplClick, bnplSettingsBlock } from './bnpl-ui.js';
 import { weeklyClick } from './weekly-ui.js';
 import { openSetup, shouldAutoOpen } from './setup.js';
+import { cycleSettingsRows, cycleClick } from './cycle-ui.js';
 import { renderHome, snapshotHome, afterHomeRender, bindHomeGestures, homeClick, planSettingsBlock, stepFocus } from './home.js';
 
 const view = document.getElementById('view');
@@ -149,8 +150,10 @@ function renderSettings() {
       <label class="row input-row"><span>${t('set.allowanceCard')}</span><select name="allowanceAccount">${ACCOUNTS.map((a) => `<option ${a.id === s.allowanceAccount ? 'selected' : ''}>${a.id}</option>`).join('')}</select></label>
       <label class="row input-row"><span>${t('set.mainAcc')}</span><select name="emergencyAccount">${ACCOUNTS.map((a) => `<option ${a.id === s.emergencyAccount ? 'selected' : ''}>${a.id}</option>`).join('')}</select></label>
       <label class="row input-row"><span>${t('set.cycleStarts')}</span><select name="cycleStart">${Array.from({ length: 28 }, (_, i) => i + 1).map((d) => `<option value="${d}" ${d === s.cycleStart ? 'selected' : ''}>${ordinal(d)}</option>`).join('')}</select></label>
+      ${cycleSettingsRows()}
       <label class="row input-row"><span>${t('set.usdAed')}</span><input name="usdRate" type="number" inputmode="decimal" step="0.0001" min="0" value="${s.usdRate}"></label>
     </section>
+    <p class="group-foot">${t('set.cycleFoot')}</p>
 
     <h3 class="group-title">${t('set.privacy')}</h3>
     <section class="group">
@@ -510,6 +513,7 @@ document.addEventListener('click', async (ev) => {
   const act = tg.closest('[data-act]')?.dataset.act;
   if (!act || !view.contains(tg)) return;
   if (act === 'reset-look') return setAppearance({ ...DEFAULT_APPEARANCE });
+  if (cycleClick(act)) return render();
   if (act === 'sync') { haptic(); await sync(); if (state.sync.status === 'error') toast(esc(state.sync.error), { icon: icon('warn', { size: 18 }), tone: 'warn' }); }
   if (act === 'review') openReview();
   if (act === 'shortcut') openShortcutGuide();
