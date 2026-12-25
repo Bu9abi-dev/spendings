@@ -46,14 +46,15 @@ const cycleIndexes = new WeakMap();
 export function entriesByCycle(entries, startDay = null) {
   let byStart = cycleIndexes.get(entries);
   if (!byStart) cycleIndexes.set(entries, (byStart = new Map()));
-  let idx = byStart.get(startDay);
+  const ik = `${startDay}|${startsVer}`;
+  let idx = byStart.get(ik);
   if (!idx) {
     idx = new Map();
     for (const e of entries) {
       const c = startDay == null ? e.cycle : cycleOf(e.date, startDay);
       const l = idx.get(c); if (l) l.push(e); else idx.set(c, [e]);
     }
-    byStart.set(startDay, idx);
+    byStart.set(ik, idx);
   }
   return idx;
 }
@@ -228,11 +229,58 @@ export function dubaiParts(date) {
   return { y: u.getUTCFullYear(), m: u.getUTCMonth() + 1, d: u.getUTCDate(), h: u.getUTCHours(), min: u.getUTCMinutes() };
 }
 
-/** Same rule as the sheet: with start day 27, 27 Sep → 26 Oct is cycle "2026-10". */
+/* ───── When a cycle starts ─────
+   A cycle starts on its start day (27 → the cycle named after the next month: 27 Sep → 26 Oct is "2026-10").
+   - When that day is a Saturday or Sunday (the UAE weekend), pay drops on the last working day before it, so the
+     cycle starts that Friday (27 Dec 2026 is a Sunday: the January cycle starts Friday 25 Dec). Calendar-month
+     cycles (start day 1) don't move.
+   - "Start new cycle" (Settings) saves your own start for a cycle in the `cycleStarts` extra { "2027-01": "2026-12-25" };
+     it wins over the rule, so pay that lands early on a holiday can still start the cycle that day. */
+let manualStarts = {}, startsVer = 0;
+const startKeys = new Map();
+const keyOk = (k) => typeof k === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(k);
+/** The store passes the `cycleStarts` extra here whenever it changes. */
+export function setCycleStarts(map) {
+  manualStarts = map && typeof map === 'object' ? { ...map } : {};
+  startsVer++; listsVersion++; startKeys.clear();
+}
+export const cycleStartsVer = () => startsVer;
+/** Is this Dubai day (y, m, d) a Saturday or Sunday? */
+export const isWeekendDay = (y, m, d) => { const w = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); return w === 0 || w === 6; };
+const keyOfUTC = (u) => { const x = new Date(u); return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}-${String(x.getUTCDate()).padStart(2, '0')}`; };
+/** The day a cycle would start by the rule alone (no "Start new cycle"), as "YYYY-MM-DD". */
+export function ruleStartKey(cycle, startDay = 27) {
+  const [y, m] = cycle.split('-').map(Number);
+  if (startDay <= 1) return `${y}-${String(m).padStart(2, '0')}-01`;
+  const pm = m === 1 ? 12 : m - 1, py = m === 1 ? y - 1 : y;
+  const d = Math.min(startDay, new Date(Date.UTC(py, pm, 0)).getUTCDate());
+  let u = Date.UTC(py, pm - 1, d);
+  while ([0, 6].includes(new Date(u).getUTCDay())) u -= 864e5;
+  return keyOfUTC(u);
+}
+/** The first day of a cycle ("YYYY-MM-DD", Dubai): your own start if you pressed "Start new cycle", else the rule.
+    An own start is used only within 20 days of the rule's day, so a bad value can't swallow a whole cycle. */
+export function cycleStartKey(cycle, startDay = 27) {
+  const ck = `${cycle}|${startDay}`;
+  let k = startKeys.get(ck);
+  if (k) return k;
+  k = ruleStartKey(cycle, startDay);
+  const own = manualStarts[cycle];
+  if (keyOk(own) && Math.abs(Date.parse(own) - Date.parse(k)) <= 20 * 864e5) k = own;
+  startKeys.set(ck, k);
+  return k;
+}
+
+/** Same rule as the sheet: with start day 27, 27 Sep → 26 Oct is cycle "2026-10" (earlier when the 27th is a weekend). */
 export function cycleOf(date, startDay = 27) {
   let { y, m, d } = dubaiParts(date);
+  if (Number.isNaN(y)) return 'NaN-NaN';
+  const key = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   if (startDay > 1 && d >= startDay) { m += 1; if (m > 12) { m = 1; y += 1; } }
-  return `${y}-${String(m).padStart(2, '0')}`;
+  let c = `${y}-${String(m).padStart(2, '0')}`;
+  for (let i = 0; i < 3 && key < cycleStartKey(c, startDay); i++) c = shiftCycle(c, -1);
+  for (let i = 0; i < 3 && key >= cycleStartKey(shiftCycle(c, 1), startDay); i++) c = shiftCycle(c, 1);
+  return c;
 }
 
 export function shiftCycle(cycle, delta) {
@@ -245,11 +293,8 @@ export function shiftCycle(cycle, delta) {
 
 /** Start (inclusive) and end (exclusive) instants of a cycle, in Dubai time (UTC+4, no DST). */
 export function cycleBounds(cycle, startDay = 27) {
-  const [y, m] = cycle.split('-').map(Number);
-  const mk = (yy, mm, dd) => new Date(Date.UTC(yy, mm - 1, dd, 0, 0) - 4 * 3600e3);
-  if (startDay <= 1) return { start: mk(y, m, 1), end: mk(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, 1) };
-  const pm = m === 1 ? 12 : m - 1, py = m === 1 ? y - 1 : y;
-  return { start: mk(py, pm, startDay), end: mk(y, m, startDay) };
+  const at = (key) => new Date(Date.parse(`${key}T00:00:00Z`) - 4 * 3600e3);
+  return { start: at(cycleStartKey(cycle, startDay)), end: at(cycleStartKey(shiftCycle(cycle, 1), startDay)) };
 }
 
 /* Month names in the current language. Arabic uses Intl ('ar-AE', Western digits); Arabic has no short month
@@ -486,7 +531,7 @@ function allowanceMoves(plan, settings) {
 function isPlannedMove(e, p, cycle, settings) {
   if (e.source === `Plan:${p.id}`) return true;
   if (isPlanTagged(e) || !(p.amount > 0) || toAED(e, settings) < p.amount * 0.95) return false;
-  return !p.day || dayKey(e.date) >= dayKey(dateInCycle(cycle, p.day, settings.cycleStart));
+  return !p.day || dayKey(e.date) >= dayKey(dateInCycle(cycle, p.day, settings.cycleStart, p.kind));
 }
 
 /** One cycle's money in and out of the allowance account, transfers kept apart from spending. */
@@ -653,12 +698,22 @@ export function peopleBalances(entries, settings, bals = balances(entries, setti
 }
 
 /** The calendar date inside `cycle` that falls on day-of-month `day`. */
-export function dateInCycle(cycle, day, startDay = 27) {
+export function dateInCycle(cycle, day, startDay = 27, kind = '') {
+  const at6 = (key) => new Date(Date.parse(`${key}T06:00:00Z`) - 4 * 3600e3);
+  // pay on the cycle's start day lands the day the cycle starts (the Friday before a weekend, or your own start)
+  if (startDay > 1 ? +day === startDay : +day === 1 && cycleStartKey(cycle, 1) !== ruleStartKey(cycle, 1)) return at6(cycleStartKey(cycle, startDay));
   const [y, m] = cycle.split('-').map(Number);
   let yy = y, mm = m;
   if (startDay > 1 && day >= startDay) { mm -= 1; if (mm < 1) { mm = 12; yy -= 1; } }
   const last = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
-  return new Date(Date.UTC(yy, mm - 1, Math.min(day, last), 6) - 4 * 3600e3);
+  let u = Date.UTC(yy, mm - 1, Math.min(day, last));
+  if (kind === 'Income') {
+    // other pay (a salary on the 1st) on a weekend drops the next working day, if that's still in this cycle
+    let v = u;
+    while ([0, 6].includes(new Date(v).getUTCDay())) v += 864e5;
+    if (keyOfUTC(v) < cycleStartKey(shiftCycle(cycle, 1), startDay)) u = v;
+  }
+  return at6(keyOfUTC(u));
 }
 
 /** Where each plan item stands this cycle. `dismissed` ({ planId: cycle }) marks items you said
@@ -668,7 +723,7 @@ export function planStatus(plan, entries, cycle, settings, now = new Date(), dis
   const inCycle = inCycleOf(entries, cycle, settings.cycleStart);
   return plan.map((p) => {
     const tagged = (e) => e.source === `Plan:${p.id}`;
-    const due = p.day ? dateInCycle(cycle, p.day, settings.cycleStart) : null;
+    const due = p.day ? dateInCycle(cycle, p.day, settings.cycleStart, p.kind) : null;
     let done = 0;
     if (p.kind === 'Income') {
       done = inCycle.filter((e) => e.type === 'Income' && (tagged(e) || (e.account === p.to && e.category === p.category && p.category))).reduce((a, e) => a + toAED(e, settings), 0);
@@ -787,6 +842,14 @@ export function nextPaydayOf(today, payDay) {
   return `${yy}-${pad2(mm)}-${pad2(dayIn(yy, mm))}`;
 }
 
+/** The next payday for the allowance card. When the allowance lands on the cycle's start day (the usual case),
+    that's the next cycle's first day, so a weekend 27th or a "Start new cycle" moves it too. */
+export function nextPaydayFor(plan, settings, now = new Date()) {
+  const payDay = allowancePayDay(plan, settings), start = +settings.cycleStart || 1;
+  if (payDay !== (start > 1 ? start : 1)) return nextPaydayOf(now, payDay);
+  return dayKey(cycleBounds(cycleOf(now, start), start).end);
+}
+
 /** What the allowance card really spent per day over the last 7 days (today and the 6 before): personal spending on
     the card only (model.js isPersonalSpend, so excluded entries, Investing, transfers and bank checks never count),
     less refunds to it, never below 0. Used only for the "runs out around" warning. */
@@ -866,7 +929,7 @@ export function homeNumbers(entries, plan, settings, now = new Date(), dismissed
   // Home's allowance card, pace line and Safe to spend: the real money on the card ÷ the days to payday
   const card = allowancePace({
     cardBalance: allowBal, monthlyAllowance: monthlyAllowanceOf(plan, s), today: now,
-    nextPayday: nextPaydayOf(now, allowancePayDay(plan, s)), recentPerDay: recentCardSpend(entries, s, now),
+    nextPayday: nextPaydayFor(plan, s, now), recentPerDay: recentCardSpend(entries, s, now),
   });
   const safeToday = card.canSpendPerDay;
   const allowanceUnmoved = !!allowMove && (!allowMove.due || dayKey(now) >= dayKey(allowMove.due));

@@ -623,7 +623,7 @@ function saveSettings_(patch) {
     if (k === 'allowance' || k === 'usdRate') v = Number(v) || DEFAULT_SETTINGS[labels[k]][1];
     if (/Account$/.test(k) && activeNames_().indexOf(v) < 0) return;
     sh.getRange(labels[k] + 2, 2).setValue(v);
-    if (k === 'cycleStart') retagCycles_(v);
+    if (k === 'cycleStart') { cycleStartKeys_ = {}; retagCycles_(v); }
   });
   return { ok: true, settings: listAll_().settings };
 }
@@ -851,6 +851,11 @@ function saveExtra_(key, value) {
   var row = keys.indexOf(key) + 2;
   if (row < 2) row = sh.getLastRow() + 1;
   sh.getRange(row, 1, 1, 3).setValues([[key, text, new Date()]]);
+  if (key === 'cycleStarts') {
+    // "Start new cycle" moves entries between cycles: forget the cached starts and rewrite the Cycle column
+    cycleStartsCache_ = null; cycleStartKeys_ = {};
+    retagCycles_(getSettings_().cycleStart);
+  }
   return { ok: true, key: key };
 }
 
@@ -1066,12 +1071,49 @@ function spendCategories_() {
 
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** "2026-10" for any date from 27 Sep 2026 to 26 Oct 2026 (with start day 27). */
+/* A cycle starts on its start day; a start day on a Saturday or Sunday moves to the Friday before (the UAE
+   weekend: pay drops the last working day before it). Calendar months (start day 1) never move. The app's
+   "Start new cycle" saves your own first day for a cycle in the `cycleStarts` extra ({ "2027-01": "2026-12-25" }),
+   which wins when it's within 20 days of the rule. Same rules as docs/js/model.js cycleStartKey / cycleOf. */
+var cycleStartsCache_ = null, cycleStartKeys_ = {};
+function ownCycleStarts_() {
+  if (cycleStartsCache_ === null) {
+    var m = {};
+    try { m = readExtras_().cycleStarts || {}; } catch (err) { m = {}; }
+    cycleStartsCache_ = m && typeof m === 'object' ? m : {};
+  }
+  return cycleStartsCache_;
+}
+function pad2_(n) { return (n < 10 ? '0' : '') + n; }
+function utcKey_(u) { var x = new Date(u); return x.getUTCFullYear() + '-' + pad2_(x.getUTCMonth() + 1) + '-' + pad2_(x.getUTCDate()); }
+/** The first day of a cycle, "yyyy-MM-dd" (Dubai). */
+function cycleStartKey_(cycle, startDay) {
+  var ck = cycle + '|' + startDay;
+  if (cycleStartKeys_[ck]) return cycleStartKeys_[ck];
+  var p = cycle.split('-').map(Number), k;
+  if (startDay <= 1) k = p[0] + '-' + pad2_(p[1]) + '-01';
+  else {
+    var pm = p[1] === 1 ? 12 : p[1] - 1, py = p[1] === 1 ? p[0] - 1 : p[0];
+    var u = Date.UTC(py, pm - 1, Math.min(startDay, new Date(Date.UTC(py, pm, 0)).getUTCDate()));
+    while ([0, 6].indexOf(new Date(u).getUTCDay()) >= 0) u -= 864e5;
+    k = utcKey_(u);
+  }
+  var own = ownCycleStarts_()[cycle];
+  if (typeof own === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(own) && Math.abs(Date.parse(own) - Date.parse(k)) <= 20 * 864e5) k = own;
+  cycleStartKeys_[ck] = k;
+  return k;
+}
+
+/** "2026-11" for any date from 27 Oct 2026 to 26 Nov 2026 (with start day 27); earlier when the 27th is a weekend. */
 function cycleOf_(date, startDay) {
-  var p = Utilities.formatDate(date, TZ, 'yyyy-M-d').split('-').map(Number);
+  var key = Utilities.formatDate(date, TZ, 'yyyy-MM-dd');
+  var p = key.split('-').map(Number);
   var y = p[0], m = p[1], d = p[2];
   if (startDay > 1 && d >= startDay) { m += 1; if (m > 12) { m = 1; y += 1; } }
-  return y + '-' + (m < 10 ? '0' : '') + m;
+  var c = y + '-' + pad2_(m);
+  for (var i = 0; i < 3 && key < cycleStartKey_(c, startDay); i++) c = shiftCycle_(c, -1);
+  for (var j = 0; j < 3 && key >= cycleStartKey_(shiftCycle_(c, 1), startDay); j++) c = shiftCycle_(c, 1);
+  return c;
 }
 
 function cycleTabName_(cycle) {
@@ -1080,11 +1122,9 @@ function cycleTabName_(cycle) {
 }
 
 function cycleRangeLabel_(cycle, startDay) {
-  var p = cycle.split('-').map(Number);
-  if (startDay <= 1) return '1 ' + MONTHS[p[1] - 1] + ' – end of ' + MONTHS[p[1] - 1] + ' ' + p[0];
-  var pm = p[1] - 1, py = p[0];
-  if (pm < 1) { pm = 12; py -= 1; }
-  return startDay + ' ' + MONTHS[pm - 1] + ' ' + py + ' – ' + (startDay - 1) + ' ' + MONTHS[p[1] - 1] + ' ' + p[0];
+  var a = cycleStartKey_(cycle, startDay).split('-').map(Number);
+  var e = new Date(Date.parse(cycleStartKey_(shiftCycle_(cycle, 1), startDay) + 'T12:00:00Z') - 864e5);
+  return a[2] + ' ' + MONTHS[a[1] - 1] + ' ' + a[0] + ' – ' + e.getUTCDate() + ' ' + MONTHS[e.getUTCMonth()] + ' ' + e.getUTCFullYear();
 }
 
 function cycleSummary_(cycle) {

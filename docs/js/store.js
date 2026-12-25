@@ -1,5 +1,5 @@
 // App state: a local cache of the Sheet, an offline outbox, and the Apps Script client.
-import { DEFAULT_SETTINGS, DEFAULT_PLAN, DEFAULT_ACCOUNTS, SAMPLE_ACCOUNTS, SAMPLE_SETTINGS, setAccountList, setCategoryList, setPeopleList, balances, cycleOf, toAED, uid, money } from './model.js';
+import { DEFAULT_SETTINGS, DEFAULT_PLAN, DEFAULT_ACCOUNTS, SAMPLE_ACCOUNTS, SAMPLE_SETTINGS, setAccountList, setCategoryList, setPeopleList, setCycleStarts, balances, cycleOf, toAED, uid, money } from './model.js';
 import { remapGoalAccounts } from './goals.js';
 import { remapBnplAccounts } from './bnpl.js';
 import { remapPeopleNames } from './people.js';
@@ -47,6 +47,7 @@ export const isDemo = () => !!state.prefs.demo;
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 function emit(reason) {
   applyPeople(); // even mid-batch, so account lists are right for the rest of the batch
+  applyCycleStarts();
   if (batching) { batchEmits.add(reason); return; }
   applyCategories();
   for (const fn of listeners) fn(reason);
@@ -72,6 +73,16 @@ function applyPeople() {
   setPeopleList(cfg && Array.isArray(cfg.names) ? cfg.names : []);
 }
 applyPeople();
+
+// Cycles you started early ("Start new cycle") live in the `cycleStarts` extra: { "2027-01": "2026-12-25" }.
+let appliedStarts;
+function applyCycleStarts() {
+  const cfg = state.extras.cycleStarts;
+  if (cfg === appliedStarts) return;
+  appliedStarts = cfg;
+  setCycleStarts(cfg);
+}
+applyCycleStarts();
 
 function persist() {
   if (state.prefs.demo || batching) return;

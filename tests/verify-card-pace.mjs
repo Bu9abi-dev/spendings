@@ -107,7 +107,7 @@ console.log('\n── Home (homeNumbers m.card): only the allowance card\'s bala
   const out = home([...base, E('Transfer', 300, 'ADCB', '2026-11-12T12:00:00+04:00', { toAccount: 'BOTIM' })]);
   ok(out.card.cardBalance === 1372 && out.sum.allowanceUsed === m.sum.allowanceUsed, 'moving money off the card lowers what it holds; it is still not spending');
   const pd = home(base, new Date('2026-11-27T09:00:00+04:00'));
-  ok(pd.card.daysLeft === 29 && pd.card.nextPayday === '2026-12-27', 'on payday the count resets to the next cycle');
+  ok(pd.card.daysLeft === 27 && pd.card.nextPayday === '2026-12-25', 'on payday the count resets to the next cycle (27 Dec 2026 is a Sunday, so the next payday is Friday 25 Dec)');
   const rows = whereRows(m);
   ok(rows.find((r) => r.label === 'ADCB allowance card')?.v === 1672 && /about 129 a day for 13 days/.test(rows.find((r) => r.label === 'ADCB allowance card').sub), 'Where card: one ADCB row with the real 1,672 and "about 129 a day for 13 days"');
   ok(Math.abs(rows.reduce((a, r) => a + r.v, 0) - m.total) < 0.01, 'Where rows still add up to the total');

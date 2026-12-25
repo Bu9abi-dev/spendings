@@ -55,7 +55,21 @@ timeline
         v38 : Only real spending counts : Exclude from my spending : Investing : Sheet update needed
     section 13 November 2026
         v39 : Allowance card shows the real money on ADCB : Per day until payday : Daily target 100
+    section 25 December 2026
+        v40 : Payday on a weekend moves to Friday : Salary on a weekend moves to Monday : Start new cycle button : Sheet update needed
 ```
+
+---
+
+## v40: Payday on a weekend, and a "Start new cycle" button
+**25 December 2026** · sheet update needed (paste `apps-script/Code.gs` and deploy a new version)
+
+- **When the 27th is a Saturday or Sunday, the cycle starts the Friday before**, because that's when Nafis drops. 27 December 2026 is a Sunday, so the January cycle started on Friday 25 December, and pay and the allowance move planned for the 27th are expected that day. Days to payday count to that Friday too.
+- **Other pay on a weekend (the work salary on the 1st) is expected the next working day.** 1 November 2026 was a Sunday, so it was expected Monday 2 November. It doesn't start a cycle.
+- **New "Start new cycle today" button** in Settings → Budget, under "Cycle starts on the". It starts the next cycle today, for when pay lands earlier than the app expects (a public holiday, an early transfer). It shows this cycle's dates and when the next one starts. Undo puts it back, and "Use the usual start" goes back to the normal day later. It's saved in the sheet (the `cycleStarts` row of the Extras tab), so every phone agrees.
+- Calendar-month cycles (start day 1) don't move for weekends.
+- Spending rules are unchanged: entries still count in the cycle of their date, and a top-up before payday still carries into the new cycle.
+- **Sheet:** the Ledger's Cycle column and the cycle tabs follow the same rules once the new script is deployed. Until then the sheet still tags by the plain 27th; the app's numbers are already right.
 
 ---
 
